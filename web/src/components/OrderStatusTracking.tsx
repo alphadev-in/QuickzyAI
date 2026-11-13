@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { OpenStreetMapViewer } from './OpenStreetMapViewer';
 import { CustomerNotifications } from './CustomerNotifications';
+import { PharmacyPayments } from './PharmacyPayments';
 
 interface OrderStatusTrackingProps {
   orders: QuickzyOrder[];
@@ -176,6 +177,9 @@ export const OrderStatusTracking: React.FC<OrderStatusTrackingProps> = ({
         </div>
       </div>
 
+      {currentUserEmail && currentUserRole === 'customer' && (
+        <PharmacyPayments orders={orders} email={currentUserEmail} />
+      )}
       {currentUserEmail && currentUserRole === 'customer' && <CustomerNotifications email={currentUserEmail} />}
 
       {/* Date filter and small analytics */}

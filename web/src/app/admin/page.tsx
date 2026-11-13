@@ -42,6 +42,8 @@ import { OrderStatusTracking } from '@/components/OrderStatusTracking';
 import { AdminSupportInbox } from '@/components/AdminSupportInbox';
 import { fetchAllOrders, updateOrderStatus, createOrder, fetchPricingConfig, savePricingConfig, assignOrderToDriver } from '@/lib/orderService';
 import { adminGrantCredit, getCreditBalancePence } from '@/lib/creditService';
+import { confirmPartnerPayment } from '@/lib/partnerOrders';
+import { PartnerKeys } from '@/components/PartnerKeys';
 import { fetchRouteMiles } from '@/lib/routeMiles';
 
 const ADMIN_AUTHORIZED_EMAIL = 'prajapatikaranc@gmail.com';
@@ -101,7 +103,7 @@ export default function AdminDashboardPage() {
   const [loginError, setLoginError] = useState('');
 
   // Navigation tabs: 'orders' | 'by_location' | 'users' | 'drivers' | 'businesses' | 'pharmone' | 'pricing'
-  const [activeTab, setActiveTab] = useState<'orders' | 'by_location' | 'users' | 'drivers' | 'businesses' | 'pharmone' | 'pricing' | 'credit' | 'support'>('orders');
+  const [activeTab, setActiveTab] = useState<'orders' | 'by_location' | 'users' | 'drivers' | 'businesses' | 'pharmone' | 'pricing' | 'credit' | 'support' | 'payments'>('orders');
 
   // Manual credit grants for testing bookings
   const [creditEmail, setCreditEmail] = useState('');
@@ -185,6 +187,14 @@ export default function AdminDashboardPage() {
 
   // Pricing Configuration
   const [pricingConfig, setPricingConfig] = useState<ParcelPricingConfig>(DEFAULT_PRICING_CONFIG);
+  const partnerPaymentsToConfirm = useMemo(
+    () => orders.filter((o) => o.source === 'pharmone' && o.paymentStatus === 'PAID_BY_PHARMACY'),
+    [orders]
+  );
+  const partnerAwaitingPayment = useMemo(
+    () => orders.filter((o) => o.source === 'pharmone' && o.paymentStatus !== 'PAYMENT_CONFIRMED'),
+    [orders]
+  );
   const [pricingSaved, setPricingSaved] = useState(false);
 
   // Expanded location accordions
@@ -739,6 +749,18 @@ export default function AdminDashboardPage() {
               </button>
 
               <button
+                onClick={() => setActiveTab('payments')}
+                className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition ${
+                  activeTab === 'payments'
+                    ? 'bg-emerald-500 text-neutral-950 shadow-md'
+                    : 'bg-neutral-900 text-neutral-400 hover:text-white border border-neutral-800'
+                }`}
+              >
+                <DollarSign className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Pharmacy Payments ({partnerPaymentsToConfirm.length})</span>
+              </button>
+
+              <button
                 onClick={() => setActiveTab('support')}
                 className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition ${
                   activeTab === 'support'
@@ -777,6 +799,53 @@ export default function AdminDashboardPage() {
 
             {/* TAB: PRICING CONFIG */}
             {activeTab === 'support' && <AdminSupportInbox />}
+
+            {activeTab === 'payments' && (
+              <div className="space-y-5">
+              <PartnerKeys />
+              <div className="p-5 rounded-3xl bg-neutral-900 border border-neutral-800 space-y-3">
+                <div>
+                  <h3 className="text-sm font-black text-white">Pharmacy delivery fees</h3>
+                  <p className="text-xs text-neutral-400">
+                    The pharmacy owner has paid by bank transfer and marked it. Check the bank statement, then confirm.
+                    Dispatch is blocked until you confirm.
+                  </p>
+                </div>
+                {partnerAwaitingPayment.length === 0 && <p className="text-xs text-neutral-500 py-4">No pharmacy orders are waiting for payment.</p>}
+                {partnerAwaitingPayment.map((o) => (
+                  <div key={o.id} className="p-3.5 rounded-xl bg-neutral-950 border border-neutral-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                    <div className="space-y-0.5">
+                      <p className="font-mono text-white">{o.id} · source order {o.sourceOrderId}</p>
+                      <p className="text-neutral-400">
+                        £{(o.priceGbp || 0).toFixed(2)} · {o.pickupAddress?.label || 'Pharmacy'} → {o.dropoffAddress?.postcode}
+                      </p>
+                      <p className="text-neutral-500">
+                        {o.paymentStatus === 'PAID_BY_PHARMACY'
+                          ? `Transfer reference: ${o.paymentReference || '-'}`
+                          : 'Not paid yet'}
+                      </p>
+                    </div>
+                    {o.paymentStatus === 'PAID_BY_PHARMACY' && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await confirmPartnerPayment(o.id, ADMIN_AUTHORIZED_EMAIL);
+                            loadOrders();
+                          } catch (err: any) {
+                            setDispatchError(err?.message || 'Could not confirm payment');
+                          }
+                        }}
+                        className="min-h-[44px] px-4 rounded-xl bg-emerald-500 text-neutral-950 font-black"
+                      >
+                        Confirm payment
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+              </div>
+            )}
 
             {activeTab === 'credit' && (
               <div className="max-w-xl bg-neutral-900 border border-neutral-800 rounded-2xl p-6 space-y-5">

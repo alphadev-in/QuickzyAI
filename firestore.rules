@@ -52,12 +52,21 @@ service cloud.firestore {
         request.auth.token.email == resource.data.get('assignedDriverEmail', '') ||
         request.auth.uid == resource.data.get('assignedDriverId', '')
       );
-      // Authenticated users can create orders
-      allow create: if isAuthenticated();
-      // Only admin, owner, or assigned driver can update order status
+      // Customers create their own bookings. Pharmacy (Pharmone) orders are created only by the server API.
+      allow create: if isAuthenticated() && request.resource.data.get('source', '') != 'pharmone';
       allow update: if isAuthenticated() && (
-        isAdmin() ||
-        request.auth.token.email == resource.data.get('userId', '') ||
+        // Admin may update any order, but cannot dispatch a pharmacy order before payment is confirmed
+        (isAdmin() && !(
+          resource.data.get('source', '') == 'pharmone' &&
+          request.resource.data.get('status', '') == 'out_for_delivery' &&
+          resource.data.get('paymentStatus', '') != 'PAYMENT_CONFIRMED'
+        )) ||
+        // Pharmacy owner: only records their own bank transfer on their pharmacy orders
+        (resource.data.get('source', '') == 'pharmone' &&
+          request.auth.token.email == resource.data.get('userEmail', '') &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['paymentStatus', 'paymentReference', 'activities', 'updatedAt'])) ||
+        // Ordinary bookings: the customer (never a pharmacy order, which is limited above), plus the assigned driver
+        (resource.data.get('source', '') != 'pharmone' && request.auth.token.email == resource.data.get('userId', '')) ||
         request.auth.token.email == resource.data.get('assignedDriverEmail', '') ||
         request.auth.uid == resource.data.get('assignedDriverId', '')
       );

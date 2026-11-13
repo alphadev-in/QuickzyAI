@@ -96,6 +96,12 @@ export interface QuickzyOrder {
   scheduledFor?: string; // ISO date string
   isSameDayCutoffExceeded: boolean;
   parcel?: ParcelDetails;
+  /** Partner orders (Pharmone): the partner's own order number and the payment state for the delivery fee */
+  source?: 'pharmone';
+  sourceOrderId?: string;
+  paymentStatus?: 'PENDING_PAYMENT' | 'PAID_BY_PHARMACY' | 'PAYMENT_CONFIRMED';
+  patient?: { name: string; phone: string; notes: string | null };
+  pickupContactPhone?: string;
   /** Photo of the parcel taken at booking (compressed JPEG data URL) */
   parcelPhoto?: string;
   /** Present when the parcel is age-restricted; delivery needs a passing driver check */

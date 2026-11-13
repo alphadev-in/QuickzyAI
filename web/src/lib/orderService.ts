@@ -393,6 +393,11 @@ export async function updateOrderStatus(
 
   const orderRef = doc(db, 'orders', orderId);
   const existingSnap = await getDoc(orderRef);
+  // Pharmacy orders cannot be dispatched until the transfer has been confirmed by admin
+  if (existingSnap.exists() && existingSnap.data().source === 'pharmone' && newStatus === 'out_for_delivery' &&
+      existingSnap.data().paymentStatus !== 'PAYMENT_CONFIRMED') {
+    throw new Error('This pharmacy order is waiting for payment confirmation. Confirm the transfer before dispatch.');
+  }
   const existingActivities = existingSnap.exists() ? (existingSnap.data().activities || []) : [];
   patchData.activities = [...existingActivities, newActivity];
   await updateDoc(orderRef, patchData);
