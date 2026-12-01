@@ -26,3 +26,17 @@ function createFirestore() {
 }
 export const db = createFirestore();
 export const auth = getAuth(app);
+
+// Initialize Firebase App Check safely on the client when a reCAPTCHA v3 site key is configured
+if (typeof window !== 'undefined' && process.env.NEXT_PUBLIC_RECAPTCHA_SITE_KEY) {
+  import('firebase/app-check')
+    .then(({ initializeAppCheck, ReCaptchaV3Provider }) => {
+      initializeAppCheck(app, {
+        provider: new ReCaptchaV3Provider(process.env.NEXT_PUBLIC_RECAPTCHA_SITE_KEY!),
+        isTokenAutoRefreshEnabled: true,
+      });
+    })
+    .catch(() => {
+      // App Check already initialized or blocked in this environment
+    });
+}

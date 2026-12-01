@@ -1,7 +1,8 @@
 # Firebase App Hosting Configuration
 runConfig:
   minInstances: 0
-  maxInstances: 5
+  maxInstances: 10
   concurrency: 80
   cpu: 1
-  memoryMiB: 1024
+  memoryMiB: 512
+  cpuAlwaysAllocated: false

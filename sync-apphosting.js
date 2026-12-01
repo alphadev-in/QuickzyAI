@@ -10,7 +10,15 @@ function copyDirRecursive(src, dest) {
     const srcPath = path.join(src, entry.name);
     const destPath = path.join(dest, entry.name);
 
-    if (entry.isDirectory()) {
+    let stat;
+    try {
+      stat = fs.statSync(srcPath);
+    } catch {
+      // Skip broken symlinks
+      continue;
+    }
+
+    if (stat.isDirectory()) {
       copyDirRecursive(srcPath, destPath);
     } else {
       fs.copyFileSync(srcPath, destPath);
@@ -69,4 +77,5 @@ try {
   console.log('✓ Successfully populated /workspace/.next/standalone/server.js and assets for App Hosting.');
 } catch (err) {
   console.error('Error synchronizing App Hosting bundle:', err);
+  process.exit(1);
 }
