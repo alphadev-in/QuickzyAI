@@ -100,6 +100,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
         await setDoc(doc(db, 'users', cred.user.uid), userData);
 
+        fetch('/api/v1/email', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ kind: 'welcome', to: cleanEmail, name: userName }),
+        }).catch(() => {});
+
         onLogin({
           email: cleanEmail,
           role: determinedRole,

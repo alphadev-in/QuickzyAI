@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { CreateOrderSchema, calculateDeliveryPrice, evaluateSameDayCutoff } from '@/types/delivery';
+import { sendOrderConfirmationEmail } from '@/lib/email';
 
 export async function POST(req: NextRequest) {
   try {
@@ -28,6 +29,18 @@ export async function POST(req: NextRequest) {
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
+
+    const recipientEmail = typeof body.customerEmail === 'string' ? body.customerEmail : typeof body.email === 'string' ? body.email : '';
+    if (recipientEmail && recipientEmail.includes('@')) {
+      sendOrderConfirmationEmail({
+        to: recipientEmail.trim(),
+        orderId,
+        priceGbp: quote.totalGbp,
+        type: validated.type,
+        pickupPostcode: validated.pickupAddress?.postcode,
+        dropoffPostcode: validated.dropoffAddress?.postcode,
+      }).catch(() => {});
+    }
 
     return NextResponse.json({ success: true, order }, { status: 201 });
   } catch (err: any) {
