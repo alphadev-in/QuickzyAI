@@ -21,6 +21,7 @@ import {
 import { createOrder, fetchPricingConfig } from '@/lib/orderService';
 import { compressImageToDataUrl } from '@/lib/media';
 import { fetchRouteMiles } from '@/lib/routeMiles';
+import { getCurrentLocation, reverseLondonPostcode } from '@/lib/geo';
 import { CheckoutPanel } from '@/components/CheckoutPanel';
 import {
   Pill,
@@ -36,6 +37,9 @@ import {
   AlertTriangle,
   Users,
   ShoppingBasket,
+  Check,
+  ArrowLeft,
+  Navigation,
 } from 'lucide-react';
 
 interface SingleBookingFormProps {
@@ -53,6 +57,11 @@ interface SingleBookingFormProps {
   selectedDropoffAddress?: AddressItem | null;
   /** Delivery stream locked to this user's profile (business clients). Admin can override. */
   profileDeliveryStream?: string | null;
+  /** Pre-selected from a location page link (?stream=&to=) */
+  initialStream?: BookingType | null;
+  initialDropoffPostcode?: string;
+  /** Switches to the Orders tab after payment */
+  onTrackOrders?: () => void;
 }
 
 // One job in the basket. Miles and price are fixed when the job is added.
@@ -85,6 +94,9 @@ interface BasketItem {
 
 const formatGbp = (pence: number) => `£${(pence / 100).toFixed(2)}`;
 
+// Uber-style flow: 1 Route -> 2 Options -> 3 Pay & track
+type BookingStep = 1 | 2 | 3;
+
 export const SingleBookingForm: React.FC<SingleBookingFormProps> = ({
   userId,
   userEmail,
@@ -99,6 +111,9 @@ export const SingleBookingForm: React.FC<SingleBookingFormProps> = ({
   selectedPickupAddress,
   selectedDropoffAddress,
   profileDeliveryStream,
+  initialStream,
+  initialDropoffPostcode,
+  onTrackOrders,
 }) => {
   // Business clients are locked to their profile stream (set at signup).
   const isBusinessClient = role === 'client';
@@ -106,7 +121,7 @@ export const SingleBookingForm: React.FC<SingleBookingFormProps> = ({
     isBusinessClient && profileDeliveryStream ? (profileDeliveryStream as BookingType) : null;
 
   const [bookingType, setBookingType] = useState<BookingType>(
-    lockedStream || (profileDeliveryStream as BookingType) || 'parcel'
+    lockedStream || initialStream || (profileDeliveryStream as BookingType) || 'parcel'
   );
 
   useEffect(() => {
@@ -116,8 +131,12 @@ export const SingleBookingForm: React.FC<SingleBookingFormProps> = ({
   // Current job fields
   const [pickupLine1, setPickupLine1] = useState(selectedPickupAddress?.line1 || 'Quickzy London Hub, 142 Upper St');
   const [pickupPostcode, setPickupPostcode] = useState(selectedPickupAddress?.postcode || 'N1 1QP');
-  const [dropoffLine1, setDropoffLine1] = useState(selectedDropoffAddress?.line1 || 'Flat 12, 10 Downing Street');
-  const [dropoffPostcode, setDropoffPostcode] = useState(selectedDropoffAddress?.postcode || 'SW1A 2AA');
+  const [dropoffLine1, setDropoffLine1] = useState(
+    initialDropoffPostcode ? '' : selectedDropoffAddress?.line1 || 'Flat 12, 10 Downing Street'
+  );
+  const [dropoffPostcode, setDropoffPostcode] = useState(
+    initialDropoffPostcode || selectedDropoffAddress?.postcode || 'SW1A 2AA'
+  );
   const [customerId, setCustomerId] = useState('');
 
   useEffect(() => {
@@ -162,6 +181,51 @@ export const SingleBookingForm: React.FC<SingleBookingFormProps> = ({
   const [errorMessage, setErrorMessage] = useState('');
   const [paidOrders, setPaidOrders] = useState<QuickzyOrder[] | null>(null);
   const [isCreatingOrders, setIsCreatingOrders] = useState(false);
+
+  // Step flow and live route lookup
+  const [step, setStep] = useState<BookingStep>(1);
+  const [routeInfo, setRouteInfo] = useState<{ miles: number; durationMinutes: number | null; source?: string } | null>(null);
+  const [routeBusy, setRouteBusy] = useState(false);
+  const [routeError, setRouteError] = useState('');
+  const [geoBusy, setGeoBusy] = useState(false);
+  const [geoMessage, setGeoMessage] = useState('');
+
+  const pickupValid = isValidLondonPostcode(pickupPostcode);
+  const dropoffValid = isValidLondonPostcode(dropoffPostcode);
+
+  // Distance and drive time load automatically once both postcodes are valid (debounced while typing)
+  useEffect(() => {
+    setRouteInfo(null);
+    setRouteError('');
+    if (!pickupValid || !dropoffValid) {
+      setRouteBusy(false);
+      return;
+    }
+    let cancelled = false;
+    setRouteBusy(true);
+    const timer = setTimeout(async () => {
+      try {
+        const [route] = await fetchRouteMiles([
+          { pickupPostcode: pickupPostcode.trim(), dropoffPostcode: dropoffPostcode.trim() },
+        ]);
+        if (cancelled) return;
+        if (route?.miles == null) {
+          setRouteError(route?.error || 'Could not calculate the route distance.');
+        } else {
+          setRouteInfo({ miles: route.miles, durationMinutes: route.durationMinutes ?? null, source: route.source });
+        }
+      } catch (err: any) {
+        if (!cancelled) setRouteError(err?.message || 'Could not calculate the route distance.');
+      } finally {
+        if (!cancelled) setRouteBusy(false);
+      }
+    }, 450);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [pickupPostcode, dropoffPostcode, pickupValid, dropoffValid]);
+
 
   useEffect(() => {
     setCutoffInfo(evaluateSameDayCutoff());
@@ -275,6 +339,7 @@ export const SingleBookingForm: React.FC<SingleBookingFormProps> = ({
         },
       ]);
       resetJobFields();
+      setStep(3);
     } catch (err: any) {
       setErrorMessage(err.message || 'Could not add this job.');
     } finally {
@@ -343,6 +408,69 @@ export const SingleBookingForm: React.FC<SingleBookingFormProps> = ({
     }
   };
 
+  // Step 1 -> 2: both postcodes valid and a route measured
+  const handleContinueToOptions = (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMessage('');
+    if (!pickupValid || !dropoffValid) {
+      setErrorMessage('Enter a valid Greater London pickup and drop-off postcode to continue.');
+      return;
+    }
+    if (!routeInfo) {
+      setErrorMessage(routeError || 'Wait for the route to calculate before continuing.');
+      return;
+    }
+    setStep(2);
+  };
+
+  // Fills the pickup from the device position (London only), using the same postcode validation as typed input
+  const useMyLocation = async () => {
+    setGeoBusy(true);
+    setGeoMessage('');
+    try {
+      const fix = await getCurrentLocation();
+      const found = await reverseLondonPostcode(fix);
+      if (!found) {
+        setGeoMessage('No London postcode found for your location. Type your pickup postcode instead.');
+        return;
+      }
+      setPickupPostcode(found.postcode);
+      if (found.line1) setPickupLine1(found.line1);
+      setGeoMessage(`Pickup set to ${found.postcode}. Check the street address is right.`);
+    } catch (err) {
+      setGeoMessage(err instanceof Error ? err.message : 'Could not find your location.');
+    } finally {
+      setGeoBusy(false);
+    }
+  };
+
+  // Step 3 -> 2: pull the last job back into the form so it can be corrected before paying
+  const editLastDelivery = () => {
+    const job = basket[basket.length - 1];
+    setCheckoutOpen(false);
+    setErrorMessage('');
+    if (job) {
+      setBasket((prev) => prev.slice(0, -1));
+      setBookingType(job.type);
+      setPickupLine1(job.pickupLine1);
+      setPickupPostcode(job.pickupPostcode);
+      setDropoffLine1(job.dropoffLine1);
+      setDropoffPostcode(job.dropoffPostcode);
+      setTimeSlot(job.timeSlot);
+      setWeightKg(job.weightKg);
+      setLengthCm(job.lengthCm);
+      setWidthCm(job.widthCm);
+      setHeightCm(job.heightCm);
+      setContentsDescription(job.contentsDescription);
+      setIsRestricted(job.isRestricted);
+      setRestrictedCategory(job.restrictedCategory);
+      setAgeRestricted(job.ageRestricted);
+      setRecipientDob(job.recipientDob || '');
+      setParcelPhoto(job.parcelPhoto);
+    }
+    setStep(2);
+  };
+
   // ---- Success: payment received, driver on the way ----
   if (paidOrders) {
     return (
@@ -373,11 +501,23 @@ export const SingleBookingForm: React.FC<SingleBookingFormProps> = ({
         </div>
 
         <button
-          onClick={() => setPaidOrders(null)}
+          onClick={() => {
+            setPaidOrders(null);
+            setStep(1);
+          }}
           className="w-full py-2.5 rounded-xl bg-emerald-500 text-neutral-950 font-bold text-xs hover:bg-emerald-400 transition"
         >
           Book Another Delivery
         </button>
+        {onTrackOrders && (
+          <button
+            type="button"
+            onClick={onTrackOrders}
+            className="mt-2 w-full py-2.5 rounded-xl border border-neutral-700 hover:border-neutral-500 text-white font-bold text-xs"
+          >
+            Track my order
+          </button>
+        )}
       </div>
     );
   }
@@ -385,7 +525,7 @@ export const SingleBookingForm: React.FC<SingleBookingFormProps> = ({
   const cutoffBanner = cutoffInfo.isCutoffExceeded;
 
   return (
-    <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-6 lg:p-8 shadow-2xl max-w-4xl mx-auto space-y-6 animate-fade-in-up">
+    <div className="bg-neutral-900 border border-neutral-800 rounded-2xl p-5 lg:p-8 shadow-2xl max-w-4xl mx-auto space-y-6 animate-fade-in-up">
       {/* Header */}
       <div className="flex items-center justify-between pb-6 border-b border-neutral-800">
         <div>
@@ -415,6 +555,39 @@ export const SingleBookingForm: React.FC<SingleBookingFormProps> = ({
         </div>
       </div>
 
+      {/* Step indicator */}
+      <ol aria-label="Booking steps" className="flex items-center gap-2">
+        {([{ n: 1, label: 'Route' }, { n: 2, label: 'Options' }, { n: 3, label: 'Pay & track' }] as const).map((s, i, all) => {
+          const done = step > s.n;
+          const active = step === s.n;
+          return (
+            <React.Fragment key={s.n}>
+              <li className="shrink-0">
+                <button
+                  type="button"
+                  disabled={!done}
+                  onClick={() => setStep(s.n)}
+                  aria-current={active ? 'step' : undefined}
+                  className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl border text-xs font-bold transition disabled:cursor-default ${
+                    active
+                      ? 'bg-emerald-500 text-neutral-950 border-emerald-500'
+                      : done
+                        ? 'border-emerald-500/40 text-emerald-400 hover:bg-emerald-500/10'
+                        : 'border-neutral-800 text-neutral-500'
+                  }`}
+                >
+                  <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] ${active ? 'bg-neutral-950 text-emerald-400' : done ? 'bg-emerald-500/20' : 'bg-neutral-800'}`}>
+                    {done ? <Check className="w-3 h-3" /> : s.n}
+                  </span>
+                  <span>{s.label}</span>
+                </button>
+              </li>
+              {i < all.length - 1 && <li aria-hidden="true" className="flex-1 h-px bg-neutral-800" />}
+            </React.Fragment>
+          );
+        })}
+      </ol>
+
       {cutoffBanner && (
         <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs flex items-center gap-2.5">
           <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />
@@ -429,6 +602,9 @@ export const SingleBookingForm: React.FC<SingleBookingFormProps> = ({
         </div>
       )}
 
+      <form onSubmit={step === 1 ? handleContinueToOptions : handleAddJob} className="space-y-6">
+        {step === 1 && (
+          <div className="space-y-6">
       {/* 1. Stream */}
       <div>
         <label className="text-xs font-bold text-neutral-300 uppercase tracking-wider mb-2 block">
@@ -452,8 +628,6 @@ export const SingleBookingForm: React.FC<SingleBookingFormProps> = ({
         </div>
       </div>
 
-      {/* 2. Job form */}
-      <form onSubmit={handleAddJob} className="space-y-6">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {/* Pickup */}
           <div className="bg-neutral-950/80 border border-neutral-800 rounded-xl p-4">
@@ -465,6 +639,16 @@ export const SingleBookingForm: React.FC<SingleBookingFormProps> = ({
                 Address Book
               </button>
             </div>
+            <button
+              type="button"
+              onClick={useMyLocation}
+              disabled={geoBusy}
+              className="mb-2 w-full flex items-center justify-center gap-2 py-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 text-xs font-bold disabled:opacity-50"
+            >
+              {geoBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Navigation className="w-3.5 h-3.5" />}
+              <span>{geoBusy ? 'Finding you...' : 'Use my current location'}</span>
+            </button>
+            {geoMessage && <p className="text-[11px] text-neutral-400 mb-2">{geoMessage}</p>}
             <input type="text" required value={pickupLine1} onChange={(e) => setPickupLine1(e.target.value)} placeholder="Street Address Line 1" className="w-full bg-neutral-900 border border-neutral-800 rounded-lg px-3 py-2 text-xs text-white mb-2 focus:outline-none focus:border-emerald-500" />
             <input type="text" required value={pickupPostcode} onChange={(e) => setPickupPostcode(e.target.value.toUpperCase())} placeholder="Postcode (e.g. N1 1QP)" className="w-full bg-neutral-900 border border-neutral-800 rounded-lg px-3 py-2 text-xs text-white font-mono uppercase focus:outline-none focus:border-emerald-500" />
           </div>
@@ -511,11 +695,50 @@ export const SingleBookingForm: React.FC<SingleBookingFormProps> = ({
           </div>
         </div>
 
+            <div className="flex items-center justify-between gap-3 p-4 rounded-xl bg-neutral-950 border border-neutral-800">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-lg bg-cyan-500/15 text-cyan-400 flex items-center justify-center shrink-0">
+                  <Navigation className="w-4 h-4" />
+                </div>
+                {routeBusy ? (
+                  <p className="text-xs text-neutral-300 flex items-center gap-2"><Loader2 className="w-3.5 h-3.5 animate-spin" /> Calculating distance and drive time...</p>
+                ) : routeInfo ? (
+                  <p className="text-xs text-white">
+                    <span className="font-black">{routeInfo.miles.toFixed(1)} mi</span>
+                    <span className="text-neutral-400">
+                      {' '}· {routeInfo.durationMinutes != null ? `~${routeInfo.durationMinutes} min drive` : 'drive time at dispatch'}
+                      {routeInfo.source === 'estimate' && ' · estimate'}
+                    </span>
+                  </p>
+                ) : (
+                  <p className="text-xs text-neutral-400">Enter a pickup and drop-off postcode to see distance and drive time.</p>
+                )}
+              </div>
+              {routeError && <span className="text-[11px] text-red-400 text-right">{routeError}</span>}
+            </div>
+            {routeInfo && timeSlot === 'same_day_asap' && routeInfo.miles > SAME_DAY_MAX_MILES && (
+              <p className="text-[11px] text-amber-400">
+                This route is over {SAME_DAY_MAX_MILES} miles, so instant same-day is not available. You can pick the evening slot on the next step.
+              </p>
+            )}
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={routeBusy || !routeInfo}
+                className="py-2.5 px-6 rounded-xl bg-gradient-to-r from-emerald-500 to-green-600 hover:from-emerald-400 hover:to-green-500 text-neutral-950 font-black text-xs flex items-center gap-2 transition disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                Continue to options
+              </button>
+            </div>
+          </div>
+        )}
+        {step === 2 && (
+          <div className="space-y-6">
         {/* 3. Parcel details (weight & dimensions are information only, not charged) */}
         {bookingType !== 'pharmacy' ? (
           <div className="bg-neutral-950/60 border border-neutral-800 rounded-xl p-4 space-y-4">
             <div className="flex items-center justify-between">
-              <h4 className="text-xs font-bold text-neutral-300 uppercase tracking-wider">3. Parcel Weight &amp; Dimensions</h4>
+              <h4 className="text-xs font-bold text-neutral-300 uppercase tracking-wider">Parcel weight &amp; dimensions</h4>
               <span className="text-[10px] text-neutral-500">
                 Max {pricingConfig[bookingType].maxWeightKg}kg · {pricingConfig[bookingType].maxLengthCm} × {pricingConfig[bookingType].maxWidthCm} × {pricingConfig[bookingType].maxHeightCm} cm
               </span>
@@ -590,7 +813,7 @@ export const SingleBookingForm: React.FC<SingleBookingFormProps> = ({
           <div className="bg-emerald-500/5 border border-emerald-500/20 rounded-xl p-4 space-y-4">
             <div className="flex items-center gap-2">
               <Pill className="w-4 h-4 text-emerald-400" />
-              <h4 className="text-xs font-bold text-emerald-400 uppercase tracking-wider">3. Pharmacy Delivery Details</h4>
+              <h4 className="text-xs font-bold text-emerald-400 uppercase tracking-wider">Pharmacy delivery details</h4>
             </div>
             <p className="text-[11px] text-neutral-400">
               Pharmacy parcels are handled under chain-of-custody protocol. Priced per mile only.
@@ -606,27 +829,42 @@ export const SingleBookingForm: React.FC<SingleBookingFormProps> = ({
           </div>
         )}
 
-        {/* 4. Dispatch speed + add to basket */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5 rounded-xl bg-gradient-to-r from-neutral-950 via-neutral-900 to-neutral-950 border border-neutral-800">
-          <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto min-w-0">
-            <span className="text-xs text-neutral-400">Dispatch Speed:</span>
-            <select value={timeSlot} onChange={(e) => setTimeSlot(e.target.value as TimeSlotType)} className="w-full sm:w-auto max-w-full bg-neutral-800 border border-neutral-700 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none">
-              <option value="same_day_asap">Instant Same-Day ASAP (Within 15 miles)</option>
-              <option value="scheduled">Scheduled Evening Slot (18:00 - 21:00)</option>
-            </select>
+            {/* Dispatch speed + navigation */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-5 rounded-xl bg-gradient-to-r from-neutral-950 via-neutral-900 to-neutral-950 border border-neutral-800">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto min-w-0">
+                <span className="text-xs text-neutral-400">Dispatch Speed:</span>
+                <select value={timeSlot} onChange={(e) => setTimeSlot(e.target.value as TimeSlotType)} className="w-full sm:w-auto max-w-full bg-neutral-800 border border-neutral-700 rounded-lg px-2.5 py-2 text-xs text-white focus:outline-none">
+                  <option value="same_day_asap">Instant Same-Day ASAP (Within 15 miles)</option>
+                  <option value="scheduled">Scheduled Evening Slot (18:00 - 21:00)</option>
+                </select>
+              </div>
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={() => setStep(1)} className="py-2.5 px-4 rounded-xl border border-neutral-700 text-neutral-200 hover:text-white font-bold text-xs flex items-center gap-2">
+                  <ArrowLeft className="w-4 h-4" /> Back
+                </button>
+                <button
+                  type="submit"
+                  disabled={isAddingJob}
+                  className="py-2.5 px-5 rounded-xl border border-emerald-500/50 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 font-black text-xs flex items-center justify-center gap-2 transition disabled:opacity-50"
+                >
+                  {isAddingJob ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+                  <span>{isAddingJob ? 'Checking route...' : 'Add to basket'}</span>
+                </button>
+              </div>
+            </div>
           </div>
-          <button
-            type="submit"
-            disabled={isAddingJob}
-            className="py-2.5 px-5 rounded-xl border border-emerald-500/50 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 font-black text-xs flex items-center justify-center gap-2 transition disabled:opacity-50"
-          >
-            {isAddingJob ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-            <span>{isAddingJob ? 'Calculating miles...' : 'Add Delivery to Basket'}</span>
-          </button>
-        </div>
+        )}
       </form>
 
-      {/* 5. Basket */}
+      {step === 3 && (
+        <div className="space-y-6">
+          {basket.length === 0 ? (
+            <div className="p-6 rounded-xl bg-neutral-950 border border-neutral-800 text-center space-y-3">
+              <p className="text-sm text-neutral-300">Your basket is empty.</p>
+              <button type="button" onClick={() => setStep(1)} className="py-2 px-4 rounded-xl bg-emerald-500 text-neutral-950 font-black text-xs">Start a delivery</button>
+            </div>
+          ) : (
+            <>
       {basket.length > 0 && (
         <div className="space-y-3">
           <h4 className="text-xs font-bold text-neutral-300 uppercase tracking-wider flex items-center gap-2">
@@ -692,6 +930,19 @@ export const SingleBookingForm: React.FC<SingleBookingFormProps> = ({
                 </button>
               )}
             </div>
+          )}
+        </div>
+      )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <button type="button" onClick={editLastDelivery} disabled={checkoutOpen || isCreatingOrders} className="text-[11px] font-bold text-neutral-300 hover:text-white underline disabled:opacity-40 flex items-center gap-1.5">
+                  <ArrowLeft className="w-3.5 h-3.5" /> Edit last delivery
+                </button>
+                <button type="button" onClick={() => setStep(1)} disabled={isCreatingOrders} className="text-[11px] font-bold text-emerald-400 hover:text-emerald-300 underline disabled:opacity-40">
+                  + Add another delivery
+                </button>
+              </div>
+            </>
           )}
         </div>
       )}

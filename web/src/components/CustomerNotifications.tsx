@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import { Bell, BellRing, X } from 'lucide-react';
 import { DriverNotification } from '@/types/delivery';
 import { deleteNotification, markNotificationRead, subscribeToDriverNotifications } from '@/lib/orderService';
+import { OrderAlertsButton, useNewOrderAlerts } from '@/components/OrderAlerts';
 
 interface CustomerNotificationsProps {
   email: string;
@@ -16,6 +17,7 @@ export const CustomerNotifications: React.FC<CustomerNotificationsProps> = ({ em
   const [showAll, setShowAll] = useState(false);
 
   useEffect(() => subscribeToDriverNotifications(email, setItems), [email]);
+  useNewOrderAlerts(items);
 
   const unread = items.filter((n) => !n.read).length;
   const visible = showAll ? items : items.slice(0, 4);

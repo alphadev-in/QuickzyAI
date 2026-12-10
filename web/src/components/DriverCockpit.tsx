@@ -28,6 +28,8 @@ import {
   Power,
 } from 'lucide-react';
 import { QuickzyOrder, OrderStatus, DriverNotification } from '@/types/delivery';
+import { GEO_ERROR_MESSAGES } from '@/lib/geo';
+import { OrderAlertsButton, useNewOrderAlerts } from '@/components/OrderAlerts';
 import {
   updateOrderStatus,
   subscribeToDriverNotifications,
@@ -78,6 +80,7 @@ export const DriverCockpit: React.FC<DriverCockpitProps> = ({
     if (!currentUserEmail) return;
     return subscribeToDriverNotifications(currentUserEmail, setNotifications);
   }, [currentUserEmail]);
+  useNewOrderAlerts(notifications);
 
   // Availability lives on the driver's user profile, so read it once the Firebase user is known
   useEffect(() => {
@@ -261,7 +264,9 @@ export const DriverCockpit: React.FC<DriverCockpitProps> = ({
         }).catch((err) => setLocationError(err?.message || 'Could not share location'));
       },
       (err) => {
-        setLocationError(err.message || 'Location permission was denied');
+        // GeolocationPositionError: 1 = permission denied, 3 = timeout, 2 = unavailable
+        const code = err.code === 1 ? 'denied' : err.code === 3 ? 'timeout' : 'unavailable';
+        setLocationError(GEO_ERROR_MESSAGES[code]);
         setSharingLocation(false);
       },
       { enableHighAccuracy: true, maximumAge: 5000 }
@@ -366,6 +371,7 @@ export const DriverCockpit: React.FC<DriverCockpitProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <p className="text-xs font-bold text-neutral-400 uppercase tracking-wider">Live location</p>
+            <div className="mt-1 mb-1"><OrderAlertsButton /></div>
             <p className="text-sm text-white">
               {sharingLocation
                 ? activeOrderIds.length > 0
@@ -396,6 +402,7 @@ export const DriverCockpit: React.FC<DriverCockpitProps> = ({
             {unreadCount > 0 ? <BellRing className="w-3.5 h-3.5 text-amber-400" /> : <Bell className="w-3.5 h-3.5" />}
             Notifications {unreadCount > 0 && <span className="text-amber-400">({unreadCount} new)</span>}
           </p>
+          <OrderAlertsButton />
           {notifications.length === 0 ? (
             <p className="text-xs text-neutral-500">No notifications yet. You will be alerted here when an order is assigned to you.</p>
           ) : (

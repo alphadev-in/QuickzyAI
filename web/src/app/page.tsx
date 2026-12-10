@@ -17,7 +17,7 @@ import { CustomerModule } from '@/components/CustomerModule';
 import { CreditWallet } from '@/components/CreditWallet';
 import { SupportChat } from '@/components/SupportChat';
 import { HelpCenter } from '@/components/HelpCenter';
-import { AddressItem, CustomerRecord, QuickzyOrder, UserRole } from '@/types/delivery';
+import { AddressItem, BookingType, CustomerRecord, QuickzyOrder, UserRole } from '@/types/delivery';
 import { fetchUserAddresses, fetchAllOrders } from '@/lib/orderService';
 import { fetchCustomers } from '@/lib/customerService';
 import { getCreditBalancePence } from '@/lib/creditService';
@@ -58,6 +58,18 @@ function MainApplicationContent() {
   } | null>(null);
 
   const [isAuthOpen, setIsAuthOpen] = useState(false);
+
+  // Deep links from location pages: /?stream=food&to=N1%201QP opens Book with the stream and drop-off area filled in
+  const [bookingPrefill, setBookingPrefill] = useState<{ stream: BookingType | null; dropoff?: string }>({ stream: null });
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const stream = params.get('stream');
+    const to = params.get('to');
+    if (!stream && !to) return;
+    const validStream = stream === 'pharmacy' || stream === 'food' || stream === 'parcel' ? stream : null;
+    setBookingPrefill({ stream: validStream, dropoff: to?.trim().toUpperCase() || undefined });
+    setActiveTab('booking');
+  }, []);
   const [isAddressBookOpen, setIsAddressBookOpen] = useState(false);
   const [addressSelectionMode, setAddressSelectionMode] = useState<'pickup' | 'dropoff' | null>(null);
 
@@ -407,6 +419,9 @@ function MainApplicationContent() {
                   selectedPickupAddress={selectedPickup}
                   selectedDropoffAddress={selectedDropoff}
                   profileDeliveryStream={currentUser?.deliveryStream || null}
+                  initialStream={bookingPrefill.stream}
+                  initialDropoffPostcode={bookingPrefill.dropoff}
+                  onTrackOrders={() => setActiveTab('tracking')}
                 />
               )}
 

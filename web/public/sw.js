@@ -1,6 +1,6 @@
 // Quickzy service worker. Caches the app shell and static assets only.
 // Firebase, Stripe, map tiles and /api calls always go to the network, so live data is never stale.
-const CACHE = 'quickzy-v1';
+const CACHE = 'quickzy-v2';
 const SHELL = ['/', '/logo.png', '/favicon.png', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {
@@ -43,4 +43,38 @@ self.addEventListener('fetch', (event) => {
   if (req.mode === 'navigate') {
     event.respondWith(fetch(req).catch(() => caches.match(req).then((hit) => hit || caches.match('/'))));
   }
+});
+
+// Order alerts: tapping a notification focuses an open Quickzy window or opens a new one.
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const target = new URL((event.notification.data && event.notification.data.url) || '/', self.location.origin).href;
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+      const existing = clients.find((c) => c.url.startsWith(self.location.origin));
+      if (existing) {
+        existing.navigate(target).catch(() => {});
+        return existing.focus();
+      }
+      return self.clients.openWindow(target);
+    })
+  );
+});
+
+// Server-sent Web Push payloads (JSON: { title, body, url }). Shown even when the app is closed.
+self.addEventListener('push', (event) => {
+  let data = { title: 'Quickzy', body: 'You have a new order update.', url: '/' };
+  try {
+    if (event.data) data = { ...data, ...event.data.json() };
+  } catch {
+    // Non-JSON payloads fall back to the default text
+  }
+  event.waitUntil(
+    self.registration.showNotification(data.title, {
+      body: data.body,
+      icon: '/icons/icon-192.png',
+      badge: '/icons/icon-192.png',
+      data: { url: data.url },
+    })
+  );
 });

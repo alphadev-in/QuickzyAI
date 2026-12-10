@@ -209,10 +209,10 @@ export default async function ServiceAreaPage({
           </p>
           <div className="flex flex-wrap justify-center gap-3">
             <Link
-              href="/"
+              href={`/?stream=${data.serviceSlug === 'pharmacy' ? 'pharmacy' : data.serviceSlug === 'food' ? 'food' : 'parcel'}&to=${encodeURIComponent(area.postcode)}`}
               className="px-6 py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-green-600 hover:from-emerald-400 hover:to-green-500 text-neutral-950 font-black text-xs flex items-center gap-2 shadow-lg shadow-emerald-500/20"
             >
-              <span>Book Instantly</span>
+              <span>Book Same-Day Delivery</span>
               <ArrowRight className="w-4 h-4" aria-hidden="true" />
             </Link>
             <Link
