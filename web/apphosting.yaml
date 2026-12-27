@@ -5,7 +5,7 @@
 runConfig:
   # Minimum and maximum instances for Cloud Run
   minInstances: 0
-  maxInstances: 5
+  maxInstances: 3
   concurrency: 80
   cpu: 1
   memoryMiB: 1024
